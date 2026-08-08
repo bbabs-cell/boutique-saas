@@ -1,4 +1,5 @@
 import { NestFactory } from '@nestjs/core';
+import { ConfigService } from '@nestjs/config';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
@@ -46,7 +47,11 @@ async function bootstrap() {
   // Le navigateur n'accepte de partager les requêtes authentifiées qu'avec les origines
   // listées ici. `origin: true` renvoyait l'origine de l'appelant quelle qu'elle soit, ce qui
   // revenait à n'avoir aucune restriction.
-  app.enableCors({ origin: corsOrigins(), credentials: true });
+  const origins = corsOrigins();
+  app.enableCors({ origin: origins, credentials: true });
+  // Journalisé au démarrage : c'est la seule trace qu'aura l'exploitant si le frontend se
+  // retrouve bloqué, le refus venant du navigateur et non du serveur.
+  console.log(`Origines autorisées (CORS) : ${origins.join(', ')}`);
 
   app.setGlobalPrefix('api');
 
@@ -68,7 +73,9 @@ async function bootstrap() {
   );
   SwaggerModule.setup('api/docs', app, publicApiDocument);
 
-  const port = process.env.PORT ? Number(process.env.PORT) : 3001;
+  // Lu via ConfigService et non process.env : la valeur est ainsi celle qui a traversé la
+  // validation de démarrage, avec sa valeur par défaut déjà appliquée.
+  const port = app.get(ConfigService).get<number>('PORT', 3001);
   await app.listen(port);
   console.log(`Backend démarré sur http://localhost:${port}/api`);
   console.log(`Documentation de l'API publique : http://localhost:${port}/api/docs`);

@@ -92,6 +92,17 @@ npx prisma migrate dev --name add_offline_sync
 
 Ce sprint ne touche pas au schéma Prisma : il expose en lecture seule les mêmes données que l'API REST publique, via `/graphql`. Un fichier `schema.gql` est généré automatiquement à la racine du dossier `backend` au premier démarrage (code-first) — c'est normal, il n'a pas besoin d'être commité (déjà ajouté au `.gitignore`).
 
+### Migration « notification liée au produit » — normale
+
+Ajoute `Notification.productId` (facultatif, avec index). La déduplication des alertes de stock
+cherchait jusque-là le nom du produit dans le texte du message : un filtre `LIKE` non indexable
+exécuté au cœur de la transaction de vente, qui confondait de surcroît deux produits homonymes.
+Les notifications déjà en base restent valides, sans produit associé.
+
+```bash
+npx prisma migrate deploy
+```
+
 ### Migration « stock jamais négatif » — normale, mais écrite à la main
 
 Cette migration pose une contrainte `CHECK ("stock" >= 0)` sur la table `inventory`, en filet de sécurité contre la survente (la course elle-même est empêchée par un verrou de ligne dans `SalesService.create`). Prisma ne sait pas exprimer les contraintes `CHECK` dans `schema.prisma` : le fichier SQL est donc écrit directement, et `schema.prisma` reste inchangé.

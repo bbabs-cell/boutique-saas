@@ -87,6 +87,72 @@ describe('JwtStrategy', () => {
     expect(result.tenantId).toBe('tenant-1');
   });
 
+  describe('cache court', () => {
+    const ACTIF = {
+      id: 'user-1',
+      email: 'caissier@boutique-demo.ml',
+      role: 'CAISSIER',
+      active: true,
+      tenantId: 'tenant-1',
+    };
+
+    it('ne relit pas la base pour des appels rapprochés', async () => {
+      findUnique.mockResolvedValue(ACTIF);
+      const strategy = buildStrategy(findUnique);
+
+      await strategy.validate(PAYLOAD);
+      await strategy.validate(PAYLOAD);
+      await strategy.validate(PAYLOAD);
+
+      // Un chargement de page déclenche plusieurs appels d'API : ils partagent une lecture.
+      expect(findUnique).toHaveBeenCalledTimes(1);
+    });
+
+    it('relit la base une fois le délai écoulé', async () => {
+      vi.useFakeTimers();
+      try {
+        findUnique.mockResolvedValue(ACTIF);
+        const strategy = buildStrategy(findUnique);
+
+        await strategy.validate(PAYLOAD);
+        vi.advanceTimersByTime(6_000);
+        await strategy.validate(PAYLOAD);
+
+        expect(findUnique).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('refuse un compte désactivé dès que la base est relue', async () => {
+      vi.useFakeTimers();
+      try {
+        findUnique.mockResolvedValue(ACTIF);
+        const strategy = buildStrategy(findUnique);
+        await strategy.validate(PAYLOAD);
+
+        findUnique.mockResolvedValue({ ...ACTIF, active: false });
+        vi.advanceTimersByTime(6_000);
+
+        await expect(strategy.validate(PAYLOAD)).rejects.toThrow(UnauthorizedException);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('ne mélange pas deux utilisateurs', async () => {
+      const strategy = buildStrategy(findUnique);
+      findUnique.mockResolvedValue(ACTIF);
+      await strategy.validate(PAYLOAD);
+
+      findUnique.mockResolvedValue({ ...ACTIF, id: 'user-2', tenantId: 'tenant-2' });
+      const autre = await strategy.validate({ ...PAYLOAD, sub: 'user-2' });
+
+      expect(autre.tenantId).toBe('tenant-2');
+      expect(findUnique).toHaveBeenCalledTimes(2);
+    });
+  });
+
   it("relit l'utilisateur par sa clé primaire à chaque requête", async () => {
     findUnique.mockResolvedValue({
       id: 'user-1',

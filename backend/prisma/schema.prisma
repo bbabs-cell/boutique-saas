@@ -165,6 +165,7 @@ model Product {
   stockMovements StockMovement[]
   purchaseOrderItems PurchaseOrderItem[]
   inventory Inventory[]
+  notifications Notification[]
 
   @@unique([tenantId, barcode])
   @@index([tenantId])
@@ -363,12 +364,19 @@ model Notification {
   tenant    Tenant           @relation(fields: [tenantId], references: [id])
   userId    String? // null = visible par tous les admins du tenant
   user      User?            @relation(fields: [userId], references: [id])
+  // Produit concerné, pour les alertes de stock. Sert à ne pas réémettre la même alerte à
+  // chaque vente : la déduplication se faisait auparavant en cherchant le nom du produit dans
+  // le texte du message, ce qui imposait un LIKE non indexé au cœur de la transaction de vente
+  // et confondait deux produits homonymes.
+  productId String?
+  product   Product?         @relation(fields: [productId], references: [id])
   type      NotificationType
   message   String
   read      Boolean          @default(false)
   createdAt DateTime         @default(now())
 
   @@index([tenantId, read])
+  @@index([tenantId, productId, type, createdAt])
   @@map("notifications")
 }
 

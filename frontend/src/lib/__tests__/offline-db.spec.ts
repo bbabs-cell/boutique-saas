@@ -191,6 +191,46 @@ describe('offline-db', () => {
     });
   });
 
+  describe('reprise des ventes bloquees', () => {
+    it("recupere une vente laissee en 'syncing' par une reponse incomplete", async () => {
+      const a = await queueOfflineSale(VENTE);
+      const b = await queueOfflineSale(VENTE);
+      // Le serveur ne renvoie un resultat que pour l'une des deux ventes envoyees.
+      post.mockResolvedValue({ results: [{ clientSaleId: a, status: 'accepted' }] });
+      await syncPendingSales();
+
+      // Sans reprise, la vente b reste en 'syncing' : invisible et jamais renvoyee.
+      // C'est de l'argent encaisse sans trace en base.
+      expect(await getPendingCount()).toBe(1);
+
+      post.mockResolvedValue({ results: [{ clientSaleId: b, status: 'accepted' }] });
+      const r = await syncPendingSales();
+
+      expect(r.synced).toBe(1);
+      expect(await getPendingCount()).toBe(0);
+    });
+
+    it("compte les ventes bloquees en 'syncing' comme etant en attente", async () => {
+      await queueOfflineSale(VENTE);
+      await offlineDb.pendingSales.toCollection().modify({ status: 'syncing' });
+
+      // Une vente invisible dans le compteur est une vente que personne ne viendra chercher.
+      expect(await getPendingCount()).toBe(1);
+    });
+
+    it("renvoie une vente bloquee des la synchronisation suivante", async () => {
+      const id = await queueOfflineSale(VENTE);
+      await offlineDb.pendingSales.toCollection().modify({ status: 'syncing' });
+      post.mockResolvedValue({ results: [{ clientSaleId: id, status: 'accepted' }] });
+
+      const r = await syncPendingSales();
+
+      expect(post).toHaveBeenCalled();
+      expect(r.synced).toBe(1);
+      expect(await getPendingCount()).toBe(0);
+    });
+  });
+
   describe('arbitrage des conflits', () => {
     it('abandonne définitivement une vente en conflit', async () => {
       const [id] = await queueSales(1);

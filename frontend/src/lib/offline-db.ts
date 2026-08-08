@@ -170,7 +170,10 @@ export async function getPendingSales(): Promise<PendingSale[]> {
 }
 
 export async function getPendingCount(): Promise<number> {
-  return offlineDb.pendingSales.where('status').anyOf(['pending', 'conflict']).count();
+  // `syncing` compte aussi : c'est un état transitoire, mais une vente qui y reste bloquée
+  // (réponse serveur incomplète, onglet fermé en pleine synchro) doit rester visible.
+  // Une vente qu'aucun compteur ne signale est une vente que personne ne viendra chercher.
+  return offlineDb.pendingSales.where('status').anyOf(['pending', 'syncing', 'conflict']).count();
 }
 
 // === Synchronisation ===
@@ -204,6 +207,15 @@ function chunk<T>(items: T[], size: number): T[][] {
  *  résolution manuelle. Une journée entière hors-ligne part donc en plusieurs requêtes, et
  *  un lot déjà traité n'est pas rejoué si la connexion tombe au milieu. */
 export async function syncPendingSales(): Promise<{ synced: number; conflicts: number }> {
+  // Reprise des ventes restées en `syncing` : le statut n'est censé durer que le temps d'un
+  // aller-retour réseau, donc en trouver une ici signifie qu'une tentative précédente s'est
+  // interrompue sans conclure — réponse serveur ne mentionnant pas la vente, onglet fermé,
+  // navigateur tué. Sans cette reprise, elle n'est jamais renvoyée et disparaît sans bruit.
+  //
+  // Les renvoyer est sans risque : le serveur déduplique sur `clientSaleId`, donc une vente
+  // déjà enregistrée revient en `already_synced` et non en doublon.
+  await offlineDb.pendingSales.where('status').equals('syncing').modify({ status: 'pending' });
+
   const pending = await offlineDb.pendingSales.where('status').equals('pending').sortBy('createdOfflineAt');
   if (pending.length === 0) {
     return { synced: 0, conflicts: 0 };

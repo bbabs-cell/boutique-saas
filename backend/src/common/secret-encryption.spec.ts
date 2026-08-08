@@ -62,6 +62,26 @@ describe('secret-encryption', () => {
     expect(() => decryptSecret(stored)).toThrow();
   });
 
+  it("continue de déchiffrer les secrets existants quand on ajoute la clé dédiée après coup", () => {
+    // Cas réel : les secrets 2FA sont d'abord chiffrés avec la clé dérivée de JWT_SECRET,
+    // puis l'exploitant ajoute TWO_FACTOR_ENCRYPTION_KEY comme recommandé. Sans repli, tous
+    // les utilisateurs ayant activé le 2FA se retrouveraient enfermés dehors.
+    const stored = encryptSecret('JBSWY3DPEHPK3PXP');
+
+    process.env.TWO_FACTOR_ENCRYPTION_KEY = 'une-cle-dediee-ajoutee-plus-tard';
+
+    expect(decryptSecret(stored)).toBe('JBSWY3DPEHPK3PXP');
+  });
+
+  it('rechiffre avec la clé dédiée dès la première réécriture', () => {
+    process.env.TWO_FACTOR_ENCRYPTION_KEY = 'une-cle-dediee-ajoutee-plus-tard';
+    const stored = encryptSecret('JBSWY3DPEHPK3PXP');
+
+    // Écrit avec la clé dédiée : sans elle, la valeur n'est plus lisible.
+    delete process.env.TWO_FACTOR_ENCRYPTION_KEY;
+    expect(() => decryptSecret(stored)).toThrow();
+  });
+
   it('échoue clairement si aucune clé n’est disponible', () => {
     delete process.env.JWT_SECRET;
 
