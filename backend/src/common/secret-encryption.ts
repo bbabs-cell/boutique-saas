@@ -17,36 +17,46 @@ const IV_LENGTH = 12; // 96 bits, taille recommandée pour GCM
 const ENVELOPE_PREFIX = 'v1';
 
 /**
- * Clé dédiée si TWO_FACTOR_ENCRYPTION_KEY est fournie, sinon dérivée de JWT_SECRET par HKDF.
+ * Clés candidates, la première servant à chiffrer.
  *
- * La dérivation évite d'imposer une variable d'environnement de plus — mais elle lie les deux
- * secrets : changer JWT_SECRET rendrait les secrets 2FA existants indéchiffrables, et les
- * utilisateurs concernés perdraient l'accès à leur compte. Une installation qui prévoit de
- * faire tourner ses secrets doit donc renseigner TWO_FACTOR_ENCRYPTION_KEY, qui est alors
- * indépendante (voir .env.example).
+ * TWO_FACTOR_ENCRYPTION_KEY d'abord si elle existe, sinon une clé dérivée de JWT_SECRET par
+ * HKDF. Les deux sont renvoyées quand les deux sont disponibles, parce que le déchiffrement
+ * doit accepter une valeur écrite avant que la clé dédiée n'existe : c'est exactement ce qui
+ * arrive quand on suit la recommandation d'ajouter TWO_FACTOR_ENCRYPTION_KEY après coup. Sans
+ * ce repli, tous les utilisateurs ayant déjà activé le 2FA se retrouveraient enfermés dehors.
  *
- * Non mise en cache : les tests changent l'environnement entre deux cas, et le coût d'un HKDF
- * est négligeable devant celui d'une vérification TOTP.
+ * L'inverse n'est volontairement pas rattrapé : une valeur écrite avec la clé dédiée n'est
+ * plus lisible si on la retire. C'est le comportement attendu d'une clé de chiffrement.
+ *
+ * Non mises en cache : les tests changent l'environnement entre deux cas, et le coût d'un
+ * HKDF est négligeable devant celui d'une vérification TOTP.
  */
-function encryptionKey(): Buffer {
+function encryptionKeys(): Buffer[] {
+  const keys: Buffer[] = [];
+
   const dedicated = process.env.TWO_FACTOR_ENCRYPTION_KEY;
   if (dedicated) {
-    return Buffer.from(hkdfSync('sha256', dedicated, '', 'boutikpro:2fa', KEY_LENGTH));
+    keys.push(Buffer.from(hkdfSync('sha256', dedicated, '', 'boutikpro:2fa', KEY_LENGTH)));
   }
 
   const jwtSecret = process.env.JWT_SECRET;
-  if (!jwtSecret) {
+  if (jwtSecret) {
+    keys.push(Buffer.from(hkdfSync('sha256', jwtSecret, '', 'boutikpro:2fa', KEY_LENGTH)));
+  }
+
+  if (keys.length === 0) {
     throw new Error(
       'Impossible de chiffrer les secrets : ni TWO_FACTOR_ENCRYPTION_KEY ni JWT_SECRET ne sont définis.',
     );
   }
-  return Buffer.from(hkdfSync('sha256', jwtSecret, '', 'boutikpro:2fa', KEY_LENGTH));
+  return keys;
 }
 
 /** Chiffre une valeur. Le résultat porte son préfixe de version, ce qui rend le format évolutif. */
 export function encryptSecret(plaintext: string): string {
   const iv = randomBytes(IV_LENGTH);
-  const cipher = createCipheriv(ALGORITHM, encryptionKey(), iv);
+  // Toujours la première clé : une réécriture fait donc migrer la valeur vers la clé dédiée.
+  const cipher = createCipheriv(ALGORITHM, encryptionKeys()[0], iv);
   const ciphertext = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
   const authTag = cipher.getAuthTag();
 
@@ -72,13 +82,23 @@ export function decryptSecret(stored: string): string {
   }
 
   const [, ivPart, tagPart, dataPart] = stored.split(':');
-  const decipher = createDecipheriv(ALGORITHM, encryptionKey(), Buffer.from(ivPart, 'base64'));
-  decipher.setAuthTag(Buffer.from(tagPart, 'base64'));
 
-  return Buffer.concat([
-    decipher.update(Buffer.from(dataPart, 'base64')),
-    decipher.final(),
-  ]).toString('utf8');
+  // Chaque clé candidate est essayée. GCM authentifie le chiffré, donc une mauvaise clé lève
+  // au lieu de rendre silencieusement une valeur fausse : essayer sans risque est possible.
+  let lastError: unknown;
+  for (const key of encryptionKeys()) {
+    try {
+      const decipher = createDecipheriv(ALGORITHM, key, Buffer.from(ivPart, 'base64'));
+      decipher.setAuthTag(Buffer.from(tagPart, 'base64'));
+      return Buffer.concat([
+        decipher.update(Buffer.from(dataPart, 'base64')),
+        decipher.final(),
+      ]).toString('utf8');
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError;
 }
 
 /** Vrai si la valeur porte l'enveloppe de chiffrement (par opposition à un secret hérité en clair). */

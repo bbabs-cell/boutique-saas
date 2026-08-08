@@ -43,6 +43,22 @@ describe('validateEnv', () => {
     expect(config.SUPABASE_URL).toBe('https://exemple.supabase.co');
   });
 
+  it('accepte une liste CORS_ORIGINS bien formée', () => {
+    expect(() =>
+      validateEnv({ ...VALID_ENV, CORS_ORIGINS: 'https://a.vercel.app,https://b.exemple.ml' }),
+    ).not.toThrow();
+  });
+
+  it("refuse une origine sans schéma — la faute qui bloque le frontend en silence", () => {
+    expect(() => validateEnv({ ...VALID_ENV, CORS_ORIGINS: 'mon-app.vercel.app' })).toThrow(
+      /CORS_ORIGINS/,
+    );
+  });
+
+  it('tolère CORS_ORIGINS absente (repli sur le frontend local)', () => {
+    expect(() => validateEnv({ ...VALID_ENV })).not.toThrow();
+  });
+
   it('signale toutes les variables fautives en une fois', () => {
     expect(() => validateEnv({})).toThrow(/DATABASE_URL[\s\S]*JWT_SECRET/);
   });

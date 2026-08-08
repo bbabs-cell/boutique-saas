@@ -26,6 +26,20 @@ const envSchema = z.object({
     }),
   JWT_EXPIRES_IN: z.string().default('7d'),
   PORT: z.coerce.number().int().positive().default(3001),
+
+  // Origines autorisées à appeler l'API depuis un navigateur, séparées par des virgules.
+  // Validée ici plutôt que lue à l'aveugle : une faute de frappe dans le nom de la variable
+  // faisait silencieusement retomber l'API sur le frontend local, et le navigateur bloquait
+  // alors chaque appel sans que le serveur n'en garde la moindre trace. Panne coûteuse à
+  // diagnostiquer, précisément parce qu'elle est muette des deux côtés.
+  CORS_ORIGINS: z
+    .string()
+    .optional()
+    .refine((value) => value === undefined || value.split(',').every((o) => /^https?:\/\//.test(o.trim())), {
+      message:
+        'CORS_ORIGINS doit lister des origines complètes séparées par des virgules, ' +
+        'par exemple : https://mon-app.vercel.app,https://autre.exemple.ml',
+    }),
 });
 
 /**

@@ -62,14 +62,26 @@ describe('notifyStockLevel', () => {
       expect(tx.notification.create).not.toHaveBeenCalled();
     });
 
+    it('distingue deux produits portant le même nom', async () => {
+      await notifyStockLevel(tx as any, 'tenant-1', { ...PRODUIT_SOUS_SEUIL, id: 'p1' });
+      await notifyStockLevel(tx as any, 'tenant-1', { ...PRODUIT_SOUS_SEUIL, id: 'p2' });
+
+      const [premier] = tx.notification.findFirst.mock.calls[0];
+      const [second] = tx.notification.findFirst.mock.calls[1];
+      expect(premier.where.productId).toBe('p1');
+      expect(second.where.productId).toBe('p2');
+      expect(tx.notification.create).toHaveBeenCalledTimes(2);
+    });
+
     it('cherche un doublon sur le bon produit, le bon type et la bonne fenêtre', async () => {
       const avant = Date.now();
 
       await notifyStockLevel(tx as any, 'tenant-1', PRODUIT_SOUS_SEUIL);
 
       const [{ where }] = tx.notification.findFirst.mock.calls[0];
-      expect(where).toMatchObject({ tenantId: 'tenant-1', type: 'LOW_STOCK' });
-      expect(where.message.contains).toBe('« Riz 5kg »');
+      // Clé étrangère indexée, et non recherche textuelle dans le message : deux produits
+      // homonymes ne se dédupliquent plus l'un l'autre.
+      expect(where).toMatchObject({ tenantId: 'tenant-1', type: 'LOW_STOCK', productId: 'p1' });
 
       const seuilTemporel = (where.createdAt.gte as Date).getTime();
       expect(seuilTemporel).toBeGreaterThanOrEqual(avant - NOTIFICATION_COOLDOWN_MS - 1000);

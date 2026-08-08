@@ -28,13 +28,7 @@ export async function notifyStockLevel(
   product: ProductStockInfo,
 ): Promise<void> {
   if (product.stock <= 0) {
-    await createUnlessRecent(
-      tx,
-      tenantId,
-      'OUT_OF_STOCK',
-      product.name,
-      `Rupture de stock : « ${product.name} ».`,
-    );
+    await createUnlessRecent(tx, tenantId, 'OUT_OF_STOCK', product.id, `Rupture de stock : « ${product.name} ».`);
     return;
   }
 
@@ -43,30 +37,31 @@ export async function notifyStockLevel(
       tx,
       tenantId,
       'LOW_STOCK',
-      product.name,
+      product.id,
       `Stock faible pour « ${product.name} » (${product.stock} restant${product.stock > 1 ? 's' : ''}, seuil ${product.lowStockThreshold}).`,
     );
   }
 }
 
 /**
- * Le nom du produit sert de clé de déduplication : il apparaît dans le message, et le modèle
- * Notification ne porte pas de référence au produit. C'est imparfait (deux produits homonymes
- * se dédupliqueraient l'un l'autre) mais suffisant tant que le schéma ne relie pas les deux —
- * et infiniment préférable à une notification par vente.
+ * La déduplication porte sur `productId`, une vraie clé étrangère indexée.
+ *
+ * Elle cherchait auparavant le nom du produit dans le texte du message, ce qui imposait un
+ * filtre `LIKE` non indexable au cœur de la transaction de vente — exécuté pour chaque produit
+ * de chaque panier — et confondait deux produits portant le même nom.
  */
 async function createUnlessRecent(
   tx: TransactionClient,
   tenantId: string,
   type: 'LOW_STOCK' | 'OUT_OF_STOCK',
-  productName: string,
+  productId: string,
   message: string,
 ): Promise<void> {
   const recent = await tx.notification.findFirst({
     where: {
       tenantId,
+      productId,
       type,
-      message: { contains: `« ${productName} »` },
       createdAt: { gte: new Date(Date.now() - NOTIFICATION_COOLDOWN_MS) },
     },
     select: { id: true },
@@ -75,7 +70,7 @@ async function createUnlessRecent(
     return;
   }
 
-  await tx.notification.create({ data: { tenantId, userId: null, type, message } });
+  await tx.notification.create({ data: { tenantId, userId: null, productId, type, message } });
 }
 
 export { NOTIFICATION_COOLDOWN_MS };

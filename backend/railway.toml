@@ -39,7 +39,11 @@ buildCommand = "npm install --include=dev --no-audit --no-fund && npx prisma gen
 # La substitution retombe sur DATABASE_URL quand DIRECT_URL n'est pas définie. C'est
 # volontaire : sans pooler (PostgreSQL local ou managé classique), une seule connexion suffit,
 # et il ne faut pas qu'une variable oubliée empêche tout déploiement.
-preDeployCommand = "DATABASE_URL=${DIRECT_URL:-$DATABASE_URL} npx prisma migrate deploy"
+# `sh -c` explicite : la substitution `${DIRECT_URL:-$DATABASE_URL}` a besoin d'un shell pour
+# être interprétée. Rien ne garantit que l'hébergeur en interpose un — et si ce n'était pas le
+# cas, la chaîne serait passée littéralement à Prisma, qui échouerait sur une URL invalide.
+# Le rendre explicite retire cette incertitude au lieu de parier dessus.
+preDeployCommand = "sh -c 'DATABASE_URL=${DIRECT_URL:-$DATABASE_URL} npx prisma migrate deploy'"
 
 startCommand = "node dist/main"
 
